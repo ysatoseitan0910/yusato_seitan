@@ -710,6 +710,124 @@ app.get("/messages", auth, async (req, res) => {
   }
 });
 
+// ── 画像の一括ダウンロード（管理者のみ） ──
+// GET /download/images/messages … メッセージカード（DB_MESSAGES の URL / media）
+// GET /download/images/cards    … さとうゆ推しぷろふぃーる（DB_CARDS の CardImage）
+// Notion に残っているレコードの画像だけを、VPS のファイルから ZIP（無圧縮）にまとめて返す。
+// PNG / JPEG は圧縮しても縮まないので無圧縮でよい。ファイル名は「日付_名前」（同名は連番）。
+// 送り直しでアーカイブされた古いカードは Notion に無いので入らない。
+// 外部ライブラリは使わない（コンテナに入れるものを増やさないため）。
+const CRC_TABLE = (() => {
+  const tbl = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; tbl[n] = c >>> 0; }
+  return tbl;
+})();
+function crc32(buf) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+// Windows で使えない文字を除いたファイル名（長すぎる名前は切る）
+function zipSafeName(s) {
+  return String(s || "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/\s+/g, " ").trim().slice(0, 40) || "noname";
+}
+const IMAGE_SOURCES = {
+  messages: {
+    db: () => DB.messages, dir: MESSAGE_UPLOADS_DIR, prefix: "message",
+    url: p => p.properties.URL?.url || p.properties.media?.files?.[0]?.external?.url || "",
+  },
+  cards: {
+    db: () => DB.cards, dir: UPLOADS_DIR, prefix: "profile",
+    url: p => p.properties.CardImage?.url || "",
+  },
+};
+app.get("/download/images/:kind", auth, async (req, res) => {
+  const src = IMAGE_SOURCES[req.params.kind];
+  if (!src) return res.status(404).json({ error: "不明な種類です" });
+  if (!src.db()) return res.status(503).json({ error: "DBが未設定です" });
+  try {
+    // Notion のレコード（古い順）から「画像ファイル → ZIP 内の名前」を決める
+    const entries = [];
+    const used = new Set();
+    let cursor;
+    do {
+      const resp = await notion.databases.query({
+        database_id: src.db(),
+        sorts: [{ timestamp: "created_time", direction: "ascending" }],
+        ...(cursor ? { start_cursor: cursor } : {}),
+      });
+      for (const page of resp.results) {
+        const url = src.url(page);
+        // 保存先ディレクトリ直下のファイル名だけを受け付ける（パスをたどらせない）
+        const file = path.basename(String(url).split("?")[0]);
+        if (!url || !/^[0-9a-f-]{36}\.(png|jpe?g)$/i.test(file)) continue;
+        const full = path.join(src.dir, file);
+        if (!fs.existsSync(full)) continue;
+        const who  = zipSafeName(page.properties.Name?.title?.map(x => x.plain_text).join(""));
+        const date = page.properties.Date?.date?.start || page.created_time.slice(0, 10);
+        const ext  = path.extname(file).toLowerCase();
+        let name = `${date}_${who}${ext}`;
+        for (let n = 2; used.has(name); n++) name = `${date}_${who}_${n}${ext}`;
+        used.add(name);
+        entries.push({ full, name });
+      }
+      cursor = resp.has_more ? resp.next_cursor : null;
+    } while (cursor);
+    if (!entries.length) return res.status(404).json({ error: "ダウンロードできる画像がありません" });
+
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="${src.prefix}_images_${jstToday()}.zip"`);
+    res.setHeader("X-Image-Count", String(entries.length));
+    const central = [];
+    let offset = 0;
+    const now = new Date(Date.now() + 9 * 3600e3);
+    const dosTime = (now.getUTCHours() << 11) | (now.getUTCMinutes() << 5) | (now.getUTCSeconds() >> 1);
+    const dosDate = ((now.getUTCFullYear() - 1980) << 9) | ((now.getUTCMonth() + 1) << 5) | now.getUTCDate();
+    for (const e of entries) {
+      const data = fs.readFileSync(e.full);
+      const nameBuf = Buffer.from(e.name, "utf8");
+      const crc = crc32(data);
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(20, 4);            // 展開に必要なバージョン
+      local.writeUInt16LE(0x0800, 6);        // ファイル名は UTF-8
+      local.writeUInt16LE(0, 8);             // 無圧縮
+      local.writeUInt16LE(dosTime, 10);
+      local.writeUInt16LE(dosDate, 12);
+      local.writeUInt32LE(crc, 14);
+      local.writeUInt32LE(data.length, 18);
+      local.writeUInt32LE(data.length, 22);
+      local.writeUInt16LE(nameBuf.length, 26);
+      res.write(local); res.write(nameBuf);
+      // 回線が遅いときに画像をメモリへ溜め込まないよう、送り終わるのを待つ
+      if (!res.write(data)) await new Promise(r => res.once("drain", r));
+      const cen = Buffer.alloc(46);
+      cen.writeUInt32LE(0x02014b50, 0);
+      cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6);
+      cen.writeUInt16LE(0x0800, 8);
+      cen.writeUInt16LE(0, 10);
+      cen.writeUInt16LE(dosTime, 12); cen.writeUInt16LE(dosDate, 14);
+      cen.writeUInt32LE(crc, 16);
+      cen.writeUInt32LE(data.length, 20); cen.writeUInt32LE(data.length, 24);
+      cen.writeUInt16LE(nameBuf.length, 28);
+      cen.writeUInt32LE(offset, 42);
+      central.push(cen, nameBuf);
+      offset += 30 + nameBuf.length + data.length;
+    }
+    const cenBuf = Buffer.concat(central);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+    end.writeUInt32LE(cenBuf.length, 12);
+    end.writeUInt32LE(offset, 16);
+    res.write(cenBuf);
+    res.end(end);
+  } catch (e) {
+    console.error(e.message);
+    if (res.headersSent) res.destroy(); else res.status(500).json({ error: e.message });
+  }
+});
+
 // ── 「weekly さとうゆ」週次まとめ生成 ──
 function jstToday() {
   return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
