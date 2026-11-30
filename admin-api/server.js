@@ -503,7 +503,9 @@ app.get("/list/:db", auth, async (req, res) => {
 
 // ── メッセージカード（公開エンドポイント・認証不要） ──
 app.post("/messages", async (req, res) => {
-  const { message, name, xid, font, size, color, _hp, imageBase64 } = req.body;
+  const { message, name, xid, font, size, color, _hp, imageBase64, kind } = req.body;
+  // 生誕委員専用カード（message_member.html）からの送信は Type=生誕委員 で区別する
+  const isMember = kind === "member";
 
   // ハニーポットチェック（ボットは隠しフィールドを埋める）
   if (_hp) return res.status(400).json({ error: "送信に失敗しました" });
@@ -540,9 +542,10 @@ app.post("/messages", async (req, res) => {
   }
 
   try {
-    await notion.pages.create({
+    const create = withType => notion.pages.create({
       parent: { database_id: DB.messages },
       properties: {
+        ...(withType ? { Type: { select: { name: isMember ? "生誕委員" : "通常" } } } : {}),
         Name:      { title: t(name.trim()) },
         Message:   { rich_text: t(message.trim()) },
         // 未認証で送られる値なので許可リストに丸める。
@@ -563,6 +566,13 @@ app.post("/messages", async (req, res) => {
         } : {}),
       },
     });
+    // Type プロパティが DB から消されていても、メッセージそのものは失わない（Type なしで登録し直す）
+    try { await create(true); }
+    catch (e) {
+      if (e.code !== "validation_error") throw e;
+      console.warn("Type 付きの登録に失敗 → Type なしで再試行:", e.message);
+      await create(false);
+    }
     res.json({ ok: true, imageUrl });
   } catch (e) {
     console.error(e.message);
@@ -696,6 +706,7 @@ app.get("/messages", auth, async (req, res) => {
           color:     page.properties.Color?.rich_text?.[0]?.plain_text || "",
           date:      page.properties.Date?.date?.start || "",
           published: page.properties.Published?.checkbox || false,
+          type:      page.properties.Type?.select?.name || "",
           image:     page.properties.URL?.url
                   || page.properties.media?.files?.[0]?.external?.url
                   || page.properties.media?.files?.[0]?.file?.url || "",
@@ -763,7 +774,9 @@ app.get("/download/images/:kind", auth, async (req, res) => {
         if (!url || !/^[0-9a-f-]{36}\.(png|jpe?g)$/i.test(file)) continue;
         const full = path.join(src.dir, file);
         if (!fs.existsSync(full)) continue;
-        const who  = zipSafeName(page.properties.Name?.title?.map(x => x.plain_text).join(""));
+        // 生誕委員専用カードは名前の前に「委員_」を付けて見分けられるようにする
+        const who  = (page.properties.Type?.select?.name === "生誕委員" ? "委員_" : "")
+                   + zipSafeName(page.properties.Name?.title?.map(x => x.plain_text).join(""));
         const date = page.properties.Date?.date?.start || page.created_time.slice(0, 10);
         const ext  = path.extname(file).toLowerCase();
         let name = `${date}_${who}${ext}`;

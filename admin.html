@@ -1794,7 +1794,7 @@ function renderMessages(items) {
       ? '<span class="pub-badge pub-true">公開</span>'
       : '<span class="pub-badge pub-false">未確認</span>';
     return `<tr>
-      <td style="font-weight:600;">${escHtml(item.name)}</td>
+      <td style="font-weight:600;">${escHtml(item.name)}${item.type === '生誕委員' ? '<br><span style="display:inline-block;margin-top:3px;padding:1px 8px;border-radius:10px;background:#fde7ed;color:#c84a72;font-size:10px;font-weight:600;">生誕委員</span>' : ''}</td>
       <td style="max-width:300px;white-space:pre-wrap;font-size:12px;">${escHtml(item.message)}</td>
       <td style="font-size:11px;color:#888;">${escHtml(item.font.replace(/'/g,'').split(',')[0])} / ${escHtml(item.size)}<br>${colorDot}${escHtml(item.color)}</td>
       <td style="font-size:11px;">${escHtml(item.date)}</td>
@@ -1819,9 +1819,9 @@ function renderMessages(items) {
 
 function downloadCSV() {
   if (!_messagesCache.length) return;
-  const header = ['名前', 'メッセージ', 'フォント', 'サイズ', '色', '日付', '画像URL', '状態'];
+  const header = ['名前', '種類', 'メッセージ', 'フォント', 'サイズ', '色', '日付', '画像URL', '状態'];
   const rows = _messagesCache.map(m => [
-    m.name, m.message, m.font, m.size, m.color, m.date, m.image || '', m.published ? '公開' : '未確認'
+    m.name, m.type || '通常', m.message, m.font, m.size, m.color, m.date, m.image || '', m.published ? '公開' : '未確認'
   ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
   const csv = '﻿' + [header.join(','), ...rows].join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
