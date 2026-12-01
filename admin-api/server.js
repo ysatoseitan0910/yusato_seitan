@@ -752,6 +752,48 @@ const IMAGE_SOURCES = {
     url: p => p.properties.CardImage?.url || "",
   },
 };
+// ── ヒストリー（年表）の CSV ダウンロード（管理者のみ） ──
+// DB_HISTORY の全件（非公開も含む・「公開」列で見分ける）を日付の古い順に返す。
+// Excel でそのまま開けるよう BOM 付き UTF-8・CRLF。
+app.get("/download/history.csv", auth, async (req, res) => {
+  if (!DB.history) return res.status(503).json({ error: "DB_HISTORYが未設定です" });
+  try {
+    const txt = (p, k) => (p.properties[k]?.rich_text || p.properties[k]?.title || []).map(x => x.plain_text).join("");
+    const rows = [];
+    let cursor;
+    do {
+      const resp = await notion.databases.query({
+        database_id: DB.history,
+        sorts: [{ property: "Date", direction: "ascending" }],
+        ...(cursor ? { start_cursor: cursor } : {}),
+      });
+      for (const p of resp.results) {
+        rows.push([
+          p.properties.Date?.date?.start || "",
+          txt(p, "Year"), txt(p, "Month"), txt(p, "Day"),
+          txt(p, "Name"),
+          (p.properties.Type?.multi_select || []).map(o => o.name).join("、"),
+          p.properties.URL?.url || "",
+          txt(p, "備考"),
+          p.properties.Published?.checkbox ? "公開" : "非公開",
+        ]);
+      }
+      cursor = resp.has_more ? resp.next_cursor : null;
+    } while (cursor);
+    // 先頭が = + - @ のセルは Excel が数式として実行するので、' を付けて文字として扱わせる
+    const cell = v => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+    const header = ["日付", "年", "月", "日", "タイトル", "種類", "URL", "備考", "公開"];
+    const csv = "﻿" + [header, ...rows].map(r => r.map(cell).join(",")).join("\r\n") + "\r\n";
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="history_${jstToday()}.csv"`);
+    res.setHeader("X-Row-Count", String(rows.length));
+    res.send(csv);
+  } catch (e) {
+    console.error(e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get("/download/images/:kind", auth, async (req, res) => {
   const src = IMAGE_SOURCES[req.params.kind];
   if (!src) return res.status(404).json({ error: "不明な種類です" });

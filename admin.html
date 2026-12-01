@@ -424,7 +424,7 @@ header span { font-size: 13px; color: var(--text-muted); }
     <button class="db-btn" onclick="switchDB('memberblog')">📔 他メンバーブログ</button>
     <div style="height:1px;background:var(--border);margin:8px 4px;"></div>
     <button class="db-btn" id="weekly-sidebar-btn" onclick="showWeekly()">🗓 weekly さとうゆ</button>
-    <button class="db-btn" id="messages-sidebar-btn" onclick="showMessages()">✉ メッセージ・画像DL</button>
+    <button class="db-btn" id="messages-sidebar-btn" onclick="showMessages()">✉ メッセージ・ダウンロード</button>
     <button class="db-btn" id="blogpost-sidebar-btn" onclick="showBlogPost()">✍ ブログ告知の下書き</button>
     <button class="db-btn" id="minsaka-sidebar-btn" onclick="showMinsaka()">💐 minsaka 告知の下書き</button>
     <button class="db-btn" id="mbreview-sidebar-btn" onclick="showMbReview()">🔎 他メンバーブログの確認</button>
@@ -810,6 +810,15 @@ header span { font-size: 13px; color: var(--text-muted); }
           <button class="list-refresh-btn" id="btn-zip-cards" onclick="downloadImagesZip('cards', this)" style="background:#ecf7f0;color:#1f7a52;border-color:#d4ecde;">🎴 さとうゆ推しぷろふぃーるの画像</button>
         </div>
         <div id="zip-status" style="font-size:12px;color:#4d7062;margin-top:8px;"></div>
+      </div>
+      <!-- ヒストリー（年表）の CSV。Notion の DB_HISTORY 全件（非公開も含む）を日付の古い順で -->
+      <div style="margin:12px 0 16px;padding:14px 16px;background:#f7fbf9;border:1px solid #d4ecde;border-radius:10px;">
+        <div style="font-size:13px;font-weight:700;color:#1f7a52;margin-bottom:8px;">📜 ヒストリーのダウンロード（CSV）</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="list-refresh-btn" id="btn-csv-history" onclick="downloadHistoryCsv(this)" style="background:#ecf7f0;color:#1f7a52;border-color:#d4ecde;">📜 ヒストリーの CSV</button>
+        </div>
+        <div style="font-size:11px;color:#8aae9a;margin-top:6px;">日付・タイトル・種類・URL・備考・公開／非公開。Excel でそのまま開けます</div>
+        <div id="history-csv-status" style="font-size:12px;color:#4d7062;margin-top:8px;"></div>
       </div>
       <div id="msg-list-content"></div>
     </div>
@@ -1857,6 +1866,39 @@ async function downloadImagesZip(kind, btn) {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     status.textContent = `✅ ダウンロードしました（${count ? count + '枚・' : ''}${(blob.size / 1048576).toFixed(1)}MB）`;
+  } catch (e) {
+    status.style.color = '#c0392b';
+    status.textContent = '❌ ' + e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = label;
+  }
+}
+
+// ヒストリー（年表）の CSV：管理APIが作ったものを受け取って保存する
+async function downloadHistoryCsv(btn) {
+  const status = document.getElementById('history-csv-status');
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = '⏳ 準備中...';
+  status.style.color = '#4d7062';
+  status.textContent = 'CSV を作成しています...';
+  try {
+    const res = await fetch(`${API_BASE}/download/history.csv`, {
+      headers: { Authorization: `Bearer ${getPassword()}` }
+    });
+    if (res.status === 401) { logout(); return; }
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error(d.error || `エラー（${res.status}）`);
+    }
+    const count = res.headers.get('X-Row-Count');
+    const blob = await res.blob();
+    const name = (res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name ? name[1] : 'history.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    status.textContent = `✅ ダウンロードしました${count ? `（${count}件）` : ''}`;
   } catch (e) {
     status.style.color = '#c0392b';
     status.textContent = '❌ ' + e.message;
