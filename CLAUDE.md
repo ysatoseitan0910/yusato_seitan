@@ -538,6 +538,11 @@ inode を比べて違えば `up -d --force-recreate --no-deps nginx` を実行�
 | youtube | タイトル、日付、URL、チャンネル（select） |
 | lemino | タイトル、日付、URL、説明 |
 
+### さとうゆ推しぷろふぃーるの一覧（2026-12-04 追加）
+管理ページ「✉ メッセージ・ダウンロード」の一覧は**タブで2つに分かれる**：「✉ メッセージカード」（`GET /messages`）と
+「🎴 さとうゆ推しぷろふぃーる」（`GET /cards`・管理者認証・DB_CARDS の現行カードの項目と画像）。
+表示・CSV の項目は admin.html の `CARD_FIELDS` が唯一の定義。項目を足すときは `GET /cards` の返す値と合わせて直す
+
 ### 画像の一括ダウンロード（2026-11-29 追加）
 管理ページ「✉ メッセージ・画像DL」のボタン → `GET /download/images/messages|cards`（管理者認証）が ZIP を返す。
 - **Notion に残っているレコードの画像だけ**を VPS のファイルから集める（メッセージ＝`URL`/`media`、推しぷろふぃーる＝`CardImage`）。

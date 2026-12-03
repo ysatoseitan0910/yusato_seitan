@@ -792,16 +792,6 @@ header span { font-size: 13px; color: var(--text-muted); }
 
     <!-- メッセージエリア -->
     <div id="messages-area" style="display:none;">
-      <div class="list-header">
-        <div>
-          <span class="list-title">✉ メッセージ一覧</span>
-          <span class="list-count" id="msg-list-count"></span>
-        </div>
-        <div style="display:flex;gap:8px;">
-          <button class="list-refresh-btn" onclick="loadMessages()">↺ 更新</button>
-          <button class="list-refresh-btn" id="btn-csv" onclick="downloadCSV()" style="background:#ecf7f0;color:#1f7a52;border-color:#d4ecde;">CSV</button>
-        </div>
-      </div>
       <!-- 画像の一括ダウンロード（ZIP）。Notion に残っているレコードの画像を「日付_名前」のファイル名でまとめる -->
       <div style="margin:12px 0 16px;padding:14px 16px;background:#f7fbf9;border:1px solid #d4ecde;border-radius:10px;">
         <div style="font-size:13px;font-weight:700;color:#1f7a52;margin-bottom:8px;">🖼 画像の一括ダウンロード（ZIP）</div>
@@ -820,7 +810,38 @@ header span { font-size: 13px; color: var(--text-muted); }
         <div style="font-size:11px;color:#8aae9a;margin-top:6px;">日付・タイトル・種類・URL・備考・公開／非公開。Excel でそのまま開けます</div>
         <div id="history-csv-status" style="font-size:12px;color:#4d7062;margin-top:8px;"></div>
       </div>
-      <div id="msg-list-content"></div>
+      <!-- 一覧はタブで分ける（メッセージカードとさとうゆ推しぷろふぃーるを混ぜない） -->
+      <div class="panel-tabs" style="margin-top:20px;">
+        <button class="panel-tab active" id="msgtab-messages" onclick="switchMsgTab('messages')">✉ メッセージカード</button>
+        <button class="panel-tab" id="msgtab-cards" onclick="switchMsgTab('cards')">🎴 さとうゆ推しぷろふぃーる</button>
+      </div>
+      <div id="msgpane-messages">
+        <div class="list-header">
+          <div>
+            <span class="list-title">✉ メッセージ一覧</span>
+            <span class="list-count" id="msg-list-count"></span>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="list-refresh-btn" onclick="loadMessages()">↺ 更新</button>
+            <button class="list-refresh-btn" id="btn-csv" onclick="downloadCSV()" style="background:#ecf7f0;color:#1f7a52;border-color:#d4ecde;">CSV</button>
+          </div>
+        </div>
+        <div id="msg-list-content"></div>
+      </div>
+      <div id="msgpane-cards" style="display:none;">
+        <div class="list-header">
+          <div>
+            <span class="list-title">🎴 さとうゆ推しぷろふぃーる一覧</span>
+            <span class="list-count" id="card-list-count"></span>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="list-refresh-btn" onclick="loadCards()">↺ 更新</button>
+            <button class="list-refresh-btn" onclick="downloadCardsCSV()" style="background:#ecf7f0;color:#1f7a52;border-color:#d4ecde;">CSV</button>
+          </div>
+        </div>
+        <div style="font-size:11px;color:#8aae9a;margin:-4px 0 10px;">「委員会に共有する」にチェックして送られたものだけが並びます。同じ X ID で送り直すと新しいものに置き換わります</div>
+        <div id="card-list-content"></div>
+      </div>
     </div>
 
     <!-- minsaka 告知の下書き（文面は minsaka.js。企画一覧は 30分ごとの更新で minsaka.json に書き出される） -->
@@ -1078,7 +1099,18 @@ function showMessages() {
   document.getElementById('minsaka-area').style.display = 'none';
   document.getElementById('mbreview-area').style.display = 'none';
   document.getElementById('messages-area').style.display = '';
-  loadMessages();
+  switchMsgTab(_msgTab);
+}
+
+// メッセージカード／さとうゆ推しぷろふぃーる のタブ切り替え
+var _msgTab = 'messages';
+function switchMsgTab(tab) {
+  _msgTab = tab;
+  ['messages', 'cards'].forEach(t => {
+    document.getElementById('msgtab-' + t).classList.toggle('active', t === tab);
+    document.getElementById('msgpane-' + t).style.display = t === tab ? '' : 'none';
+  });
+  if (tab === 'cards') loadCards(); else loadMessages();
 }
 
 // ── ブログ告知の下書き ──
@@ -1837,6 +1869,81 @@ function downloadCSV() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'messages_' + new Date().toISOString().slice(0,10) + '.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ── さとうゆ推しぷろふぃーる一覧 ──
+var _cardsCache = [];
+// 表示・CSV 共通の項目（カードの並び順）
+const CARD_FIELDS = [
+  ['otherOshi', '他推し'], ['birthYear', '誕生年'], ['birthMD', '誕生月日'], ['gender', '性別'],
+  ['nickname', '呼ばれ方'], ['mbti', 'MBTI'], ['ohisama', 'おひさま歴'], ['selfIntro', 'じこしょうかい'],
+  ['song', '好きな楽曲'], ['favLive', '思い出のライブ'], ['favGoods', '好きなグッズ'],
+  ['yuCallName', '佐藤優羽さんの呼び方'], ['kikkake', '好きになったきっかけ'], ['request', 'お願いしたいこと'],
+  ['best1', 'すきなところ1'], ['best2', 'すきなところ2'], ['best3', 'すきなところ3'], ['freeNote', '自由記述'],
+];
+
+async function loadCards() {
+  const content = document.getElementById('card-list-content');
+  const countEl = document.getElementById('card-list-count');
+  content.innerHTML = '<div class="list-loading">⏳ 読み込み中...</div>';
+  countEl.textContent = '';
+  try {
+    const res = await fetch(`${API_BASE}/cards`, {
+      headers: { Authorization: `Bearer ${getPassword()}` }
+    });
+    if (res.status === 401) { logout(); return; }
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      content.innerHTML = `<div class="list-error">❌ ${escHtml(d.error || 'エラー')}</div>`;
+      return;
+    }
+    _cardsCache = await res.json();
+    countEl.textContent = `（${_cardsCache.length}件）`;
+    content.innerHTML = _cardsCache.length
+      ? renderCards(_cardsCache)
+      : '<div class="list-empty">さとうゆ推しぷろふぃーるはまだありません</div>';
+  } catch (e) {
+    content.innerHTML = `<div class="list-error">❌ 接続エラー: ${escHtml(e.message)}</div>`;
+  }
+}
+
+function renderCards(items) {
+  const th = 'padding:8px;text-align:left;border-bottom:1px solid #eee;';
+  const td = 'padding:8px;border-bottom:1px solid #f0f0f0;vertical-align:top;';
+  const rows = items.map(c => {
+    const handle = String(c.handle || '').replace(/^@/, '');
+    const detail = CARD_FIELDS.filter(([k]) => c[k]).map(([k, label]) =>
+      `<div style="margin-bottom:3px;"><span style="color:#8aae9a;font-size:10px;">${label}</span> <span style="white-space:pre-wrap;">${escHtml(c[k])}</span></div>`
+    ).join('');
+    return `<tr>
+      <td style="${td}font-weight:600;">${escHtml(c.name)}${handle ? `<br><span style="font-weight:400;font-size:11px;color:#888;">@${escHtml(handle)}</span>` : ''}</td>
+      <td style="${td}font-size:12px;max-width:420px;">${detail || '<span style="color:#aaa;font-size:11px;">（入力なし）</span>'}</td>
+      <td style="${td}font-size:11px;white-space:nowrap;">${escHtml(c.date)}${c.wroteDate ? `<br><span style="color:#888;">かいた日 ${escHtml(c.wroteDate)}</span>` : ''}</td>
+      <td style="${td}">${c.image
+        ? `<a href="${escHtml(c.image)}" target="_blank" rel="noopener" title="画像を開く"><img src="${escHtml(c.image)}" alt="" loading="lazy" style="width:110px;height:auto;border-radius:6px;border:1px solid #ddd;display:block;"></a>`
+        : '<span style="color:#aaa;font-size:11px;">なし</span>'}</td>
+    </tr>`;
+  }).join('');
+  return `<table style="width:100%;border-collapse:collapse;font-size:13px;">
+    <thead><tr style="background:#f5f5f5;font-size:11px;color:#888;">
+      <th style="${th}">なまえ</th><th style="${th}">内容</th><th style="${th}">送信日</th><th style="${th}">画像</th>
+    </tr></thead>
+    <tbody style="color:#333;">${rows}</tbody>
+  </table>`;
+}
+
+function downloadCardsCSV() {
+  if (!_cardsCache.length) return;
+  // 先頭が = + - @ のセルは Excel が数式として実行するので、' を付けて文字として扱わせる
+  const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+  const header = ['なまえ', 'X ID', '送信日', 'かいた日', ...CARD_FIELDS.map(f => f[1]), '画像URL'];
+  const rows = _cardsCache.map(c => [c.name, c.handle, c.date, c.wroteDate, ...CARD_FIELDS.map(f => c[f[0]]), c.image]);
+  const csv = '﻿' + [header, ...rows].map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+  a.download = 'oshi_profile_' + new Date().toISOString().slice(0,10) + '.csv';
   a.click();
   URL.revokeObjectURL(a.href);
 }

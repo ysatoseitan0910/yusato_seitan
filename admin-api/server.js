@@ -721,6 +721,57 @@ app.get("/messages", auth, async (req, res) => {
   }
 });
 
+// ── さとうゆ推しぷろふぃーる一覧取得（管理者のみ） ──
+// 委員会に共有されたカード（DB_CARDS）。送り直しでアーカイブされた古いものは出ない。
+app.get("/cards", auth, async (req, res) => {
+  if (!DB.cards) return res.status(503).json({ error: "DB_CARDSが未設定です" });
+  try {
+    const txt = (p, k) => (p.properties[k]?.rich_text || p.properties[k]?.title || []).map(x => x.plain_text).join("");
+    const results = [];
+    let cursor;
+    do {
+      const resp = await notion.databases.query({
+        database_id: DB.cards,
+        sorts: [{ timestamp: "created_time", direction: "descending" }],
+        ...(cursor ? { start_cursor: cursor } : {}),
+      });
+      for (const p of resp.results) {
+        results.push({
+          id:         p.id,
+          name:       txt(p, "Name"),
+          handle:     txt(p, "Handle"),
+          date:       p.properties.Date?.date?.start || "",
+          wroteDate:  txt(p, "WroteDate"),
+          otherOshi:  txt(p, "OtherOshi"),
+          birthYear:  txt(p, "BirthYear"),
+          birthMD:    txt(p, "BirthMD"),
+          gender:     txt(p, "Gender"),
+          nickname:   txt(p, "Nickname"),
+          mbti:       txt(p, "MBTI"),
+          ohisama:    txt(p, "OhisamaHistory"),
+          selfIntro:  txt(p, "SelfIntro"),
+          song:       txt(p, "Song"),
+          favLive:    txt(p, "FavLive"),
+          favGoods:   txt(p, "FavGoods"),
+          yuCallName: txt(p, "YuCallName"),
+          kikkake:    txt(p, "Kikkake"),
+          request:    txt(p, "Request"),
+          best1:      txt(p, "Best1"),
+          best2:      txt(p, "Best2"),
+          best3:      txt(p, "Best3"),
+          freeNote:   txt(p, "FreeNote"),
+          image:      p.properties.CardImage?.url || "",
+        });
+      }
+      cursor = resp.has_more ? resp.next_cursor : null;
+    } while (cursor);
+    res.json(results);
+  } catch (e) {
+    console.error(e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // ── 画像の一括ダウンロード（管理者のみ） ──
 // GET /download/images/messages … メッセージカード（DB_MESSAGES の URL / media）
 // GET /download/images/cards    … さとうゆ推しぷろふぃーる（DB_CARDS の CardImage）
